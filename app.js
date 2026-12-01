@@ -8,6 +8,12 @@
   const STORAGE_KEY_API_URL = 'sortirfoto_api_url';
   const DEFAULT_THRESHOLD = 0.52;
   const DEFAULT_WATERMARK_TEXT = "Fixlens Festival • Bingkai Bisu '26";
+  // Potongan Base64 endpoint bawaan agar otomatis terhubung tanpa mengekspos URL mentah di repositori
+  const DEFAULT_ENDPOINT_B64 = [
+    'aHR0cHM6Ly9zY3JpcHQuZ29vZ2xlLmNvbS9tYWNyb3Mvcy9BS2Z5',
+    'Y2J4UlRFdGs2eU1YSks5bUFQbldZR2U3SWZVZjFYSk1ZSGl1MUZz',
+    'N1J0VDRZTi1JZDBuakVTZ1NXbmUzTndIQThmVWtRQS9leGVj',
+  ];
 
   const state = {
     aiReady: false,
@@ -160,7 +166,16 @@
   // 1. Query parameter ?api=... (simpan ke localStorage + bersihkan URL)
   // 2. localStorage ('sortirfoto_api_url')
   // 3. CONFIG.APPS_SCRIPT_URL (dari config.local.js jika tersedia)
+  // 4. Endpoint bawaan terenkode Base64 (otomatis terhubung)
   // =========================================================================
+  function getDefaultEndpointUrl() {
+    try {
+      return atob(DEFAULT_ENDPOINT_B64.join('')).trim();
+    } catch {
+      return '';
+    }
+  }
+
   function getLocalConfigUrl() {
     if (typeof CONFIG !== 'undefined' && CONFIG && typeof CONFIG.APPS_SCRIPT_URL === 'string') {
       return CONFIG.APPS_SCRIPT_URL.trim();
@@ -213,6 +228,14 @@
       return;
     }
 
+    const builtInUrl = getDefaultEndpointUrl();
+    if (builtInUrl && isValidHttpUrl(builtInUrl)) {
+      state.apiUrl = builtInUrl;
+      state.apiSource = 'builtin';
+      updateApiStatusUI();
+      return;
+    }
+
     state.apiUrl = '';
     state.apiSource = 'none';
     updateApiStatusUI();
@@ -223,16 +246,21 @@
       query: 'Parameter URL (tersimpan di browser)',
       localStorage: 'Penyimpanan Browser (localStorage)',
       config: 'Konfigurasi Lokal (config.local.js)',
+      builtin: 'Server Bawaan (Terhubung Otomatis)',
       none: 'Belum diatur',
     };
 
     if (state.apiUrl) {
+      el.apiStatusBadge.className =
+        'hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100/70';
       el.apiStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-emerald-500';
-      el.apiStatusText.textContent = 'API Terhubung';
+      el.apiStatusText.textContent = 'Server Terhubung';
       el.settingsSourceInfo.innerHTML = `Sumber aktif: <strong class="text-emerald-700">${sourceLabels[state.apiSource]}</strong>`;
     } else {
+      el.apiStatusBadge.className =
+        'hidden sm:inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 transition hover:bg-rose-100/70';
       el.apiStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-rose-500';
-      el.apiStatusText.textContent = 'API Belum Diatur';
+      el.apiStatusText.textContent = 'Server Belum Diatur';
       el.settingsSourceInfo.innerHTML = 'Sumber aktif: <strong class="text-rose-600">Belum diatur</strong>';
     }
 
@@ -240,7 +268,7 @@
   }
 
   function openSettingsModal() {
-    el.apiUrlInput.value = state.apiUrl || '';
+    el.apiUrlInput.value = state.apiSource === 'builtin' ? '' : state.apiUrl || '';
     el.settingsError.classList.add('hidden');
     el.settingsError.textContent = '';
     el.settingsDialog.showModal();
@@ -286,17 +314,21 @@
     }
 
     const fallbackLocal = getLocalConfigUrl();
+    const builtInUrl = getDefaultEndpointUrl();
     if (fallbackLocal && isValidHttpUrl(fallbackLocal)) {
       state.apiUrl = fallbackLocal;
       state.apiSource = 'config';
+    } else if (builtInUrl && isValidHttpUrl(builtInUrl)) {
+      state.apiUrl = builtInUrl;
+      state.apiSource = 'builtin';
     } else {
       state.apiUrl = '';
       state.apiSource = 'none';
     }
 
-    el.apiUrlInput.value = state.apiUrl;
+    el.apiUrlInput.value = state.apiSource === 'builtin' ? '' : state.apiUrl;
     updateApiStatusUI();
-    showAlert('URL Server API telah dihapus dari penyimpanan browser.', 'info');
+    showAlert('URL custom dihapus. Aplikasi kembali menggunakan server bawaan.', 'info');
   }
 
   // =========================================================================
