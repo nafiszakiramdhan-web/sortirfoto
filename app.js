@@ -7,6 +7,7 @@
   const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
   const STORAGE_KEY_API_URL = 'sortirfoto_api_url';
   const DEFAULT_THRESHOLD = 0.52;
+  const DEFAULT_WATERMARK_TEXT = "Fixlens Festival • Bingkai Bisu '26";
 
   const state = {
     aiReady: false,
@@ -16,6 +17,9 @@
     referenceDescriptor: null,
     referenceObjectUrl: null,
     threshold: DEFAULT_THRESHOLD,
+    watermarkText: DEFAULT_WATERMARK_TEXT,
+    watermarkEnabled: true,
+    activeLightboxPhoto: null,
     isScanning: false,
     abortRequested: false,
     matchedPhotos: [],
@@ -56,9 +60,11 @@
     selfieFaceHint: document.getElementById('selfie-face-hint'),
     removeSelfieBtn: document.getElementById('remove-selfie-btn'),
 
-    // Threshold & Scan CTA
+    // Threshold, Watermark & Scan CTA
     thresholdSlider: document.getElementById('threshold-slider'),
     thresholdValue: document.getElementById('threshold-value'),
+    watermarkInput: document.getElementById('watermark-input'),
+    watermarkEnabled: document.getElementById('watermark-enabled'),
     startScanBtn: document.getElementById('start-scan-btn'),
     startScanLabel: document.getElementById('start-scan-label'),
     stopScanBtn: document.getElementById('stop-scan-btn'),
@@ -103,7 +109,9 @@
     lightboxTitle: document.getElementById('lightbox-title'),
     lightboxMeta: document.getElementById('lightbox-meta'),
     lightboxImg: document.getElementById('lightbox-img'),
+    lightboxWatermarkPreview: document.getElementById('lightbox-watermark-preview'),
     lightboxDownloadBtn: document.getElementById('lightbox-download-btn'),
+    lightboxDownloadLabel: document.getElementById('lightbox-download-label'),
     closeLightboxBtn: document.getElementById('close-lightbox-btn'),
   };
 
@@ -687,7 +695,10 @@
     `;
 
     card.addEventListener('click', (event) => {
-      if (event.target.closest('[data-direct-download]')) {
+      const dlBtn = event.target.closest('[data-direct-download]');
+      if (dlBtn) {
+        event.preventDefault();
+        downloadSinglePhoto(photo);
         return;
       }
       openLightbox(photo, similarity, distance);
@@ -696,11 +707,18 @@
     el.galleryGrid.appendChild(card);
   }
 
+  function updateLightboxWatermarkPreview() {
+    const text = state.watermarkEnabled ? state.watermarkText.trim() : '';
+    el.lightboxWatermarkPreview.textContent = text;
+    el.lightboxWatermarkPreview.classList.toggle('hidden', !text);
+  }
+
   function openLightbox(photo, similarity, distance) {
+    state.activeLightboxPhoto = photo;
     el.lightboxTitle.textContent = photo.name;
     el.lightboxMeta.textContent = `${similarity}% Cocok • Jarak ${distance.toFixed(3)}`;
     el.lightboxImg.src = photo.thumbUrl;
-    el.lightboxDownloadBtn.href = photo.downloadUrl;
+    updateLightboxWatermarkPreview();
     el.lightboxDialog.showModal();
   }
 
@@ -853,8 +871,135 @@
   }
 
   // =========================================================================
-  // Download Massal (.ZIP) menggunakan JSZip
+  // Watermark Canvas & Download Foto (Tunggal & Massal .ZIP)
   // =========================================================================
+  function resolveWatermarkFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('wm')) {
+      const wmParam = (params.get('wm') || '').trim();
+      state.watermarkText = wmParam;
+      state.watermarkEnabled = Boolean(wmParam);
+    } else {
+      state.watermarkText = DEFAULT_WATERMARK_TEXT;
+      state.watermarkEnabled = true;
+    }
+
+    if (el.watermarkInput) {
+      el.watermarkInput.value = state.watermarkText;
+    }
+    if (el.watermarkEnabled) {
+      el.watermarkEnabled.checked = state.watermarkEnabled;
+    }
+  }
+
+  async function applyWatermarkToBlob(blob) {
+    const text = state.watermarkEnabled ? state.watermarkText.trim() : '';
+    if (!text) {
+      return blob;
+    }
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = objectUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      // Posisi default: Pojok Kanan Bawah dengan font bersih, putih semi-transparan, & bayangan halus
+      const baseSize = Math.min(canvas.width, canvas.height);
+      const fontSize = Math.max(16, Math.round(baseSize * 0.026));
+      const padding = Math.max(18, Math.round(fontSize * 1.1));
+
+      ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 1;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+
+      ctx.fillText(text, canvas.width - padding, canvas.height - padding);
+
+      const mimeType = blob.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      const watermarkedBlob = await new Promise((resolve) =>
+        canvas.toBlob((result) => resolve(result || blob), mimeType, 0.94)
+      );
+      return watermarkedBlob;
+    } catch {
+      return blob;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  async function fetchImageBlobForDownload(photo) {
+    for (const candidateUrl of [photo.downloadUrl, photo.thumbUrl]) {
+      if (!candidateUrl) continue;
+      try {
+        const resp = await fetch(candidateUrl, { mode: 'cors' });
+        if (resp.ok) {
+          const fetchedBlob = await resp.blob();
+          if (fetchedBlob && fetchedBlob.size > 0 && fetchedBlob.type.startsWith('image/')) {
+            return await applyWatermarkToBlob(fetchedBlob);
+          }
+        }
+      } catch {
+        // Fallback ke kandidat URL berikutnya
+      }
+    }
+    return null;
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+  }
+
+  async function downloadSinglePhoto(photo) {
+    if (!photo) return;
+
+    const shouldWatermark = state.watermarkEnabled && Boolean(state.watermarkText.trim());
+    if (!shouldWatermark) {
+      window.open(photo.downloadUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    el.lightboxDownloadBtn.disabled = true;
+    if (el.lightboxDownloadLabel) {
+      el.lightboxDownloadLabel.textContent = 'Memproses Watermark...';
+    }
+
+    try {
+      const processedBlob = await fetchImageBlobForDownload(photo);
+      if (processedBlob) {
+        triggerBlobDownload(processedBlob, photo.name || 'SortirFoto.jpg');
+      } else {
+        window.open(photo.downloadUrl, '_blank', 'noopener,noreferrer');
+      }
+    } finally {
+      el.lightboxDownloadBtn.disabled = false;
+      if (el.lightboxDownloadLabel) {
+        el.lightboxDownloadLabel.textContent = 'Download Foto Asli';
+      }
+    }
+  }
+
   async function downloadAllAsZip() {
     if (state.matchedPhotos.length === 0) return;
 
@@ -874,24 +1019,7 @@
         const photo = state.matchedPhotos[i];
         el.downloadZipLabel.textContent = `Menyiapkan ZIP (${i + 1}/${total})...`;
 
-        let blob = null;
-        // Coba ambil downloadUrl dulu, jika diblokir CORS fallback ke thumbUrl
-        for (const candidateUrl of [photo.downloadUrl, photo.thumbUrl]) {
-          if (!candidateUrl) continue;
-          try {
-            const resp = await fetch(candidateUrl, { mode: 'cors' });
-            if (resp.ok) {
-              const fetchedBlob = await resp.blob();
-              if (fetchedBlob && fetchedBlob.size > 0 && fetchedBlob.type.startsWith('image/')) {
-                blob = fetchedBlob;
-                break;
-              }
-            }
-          } catch {
-            // Fallback ke kandidat URL berikutnya
-          }
-        }
-
+        const blob = await fetchImageBlobForDownload(photo);
         if (blob) {
           const safeName = makeUniqueFilename(photo.name || `foto-${i + 1}.jpg`, usedNames);
           zip.file(safeName, blob);
@@ -906,14 +1034,7 @@
 
       el.downloadZipLabel.textContent = 'Membuat file ZIP...';
       const zipBlob = await zip.generateAsync({ type: 'blob' });
-      const blobUrl = URL.createObjectURL(zipBlob);
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = `SortirFoto-${state.folderId || 'hasil'}.zip`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      triggerBlobDownload(zipBlob, `SortirFoto-${state.folderId || 'hasil'}.zip`);
 
       showAlert(`Berhasil mengemas ${addedCount} dari ${total} foto ke dalam arsip ZIP.`, 'success');
     } catch (err) {
@@ -1019,12 +1140,27 @@
 
     // Lightbox modal
     el.closeLightboxBtn.addEventListener('click', () => el.lightboxDialog.close());
+    el.lightboxDownloadBtn.addEventListener('click', () => downloadSinglePhoto(state.activeLightboxPhoto));
     bindDialogBackdropDismiss(el.lightboxDialog);
 
-    // Threshold slider
+    // Threshold slider & Watermark
     el.thresholdSlider.addEventListener('input', (event) => {
       state.threshold = parseFloat(event.target.value);
       el.thresholdValue.textContent = state.threshold.toFixed(2);
+    });
+
+    el.watermarkInput.addEventListener('input', (event) => {
+      state.watermarkText = event.target.value;
+      if (el.lightboxDialog.open) {
+        updateLightboxWatermarkPreview();
+      }
+    });
+
+    el.watermarkEnabled.addEventListener('change', (event) => {
+      state.watermarkEnabled = event.target.checked;
+      if (el.lightboxDialog.open) {
+        updateLightboxWatermarkPreview();
+      }
     });
 
     // Scan & ZIP controls
@@ -1038,6 +1174,7 @@
 
   function init() {
     bindEvents();
+    resolveWatermarkFromUrl();
     resolveApiUrl();
     loadFaceApiModels();
   }
