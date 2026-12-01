@@ -18,6 +18,7 @@
     threshold: DEFAULT_THRESHOLD,
     isScanning: false,
     abortRequested: false,
+    matchedPhotos: [],
     cameraStream: null,
     facingMode: 'user',
   };
@@ -26,13 +27,13 @@
   // Elemen DOM
   // =========================================================================
   const el = {
-    // Status header
+    // Header status
+    aiStatusBadge: document.getElementById('ai-status-badge'),
     aiStatusDot: document.getElementById('ai-status-dot'),
     aiStatusText: document.getElementById('ai-status-text'),
     apiStatusBadge: document.getElementById('api-status-badge'),
     apiStatusDot: document.getElementById('api-status-dot'),
     apiStatusText: document.getElementById('api-status-text'),
-    apiStatusTextShort: document.getElementById('api-status-text-short'),
     openSettingsBtn: document.getElementById('open-settings-btn'),
 
     // Alert
@@ -41,6 +42,7 @@
     // Drive input
     driveUrlInput: document.getElementById('drive-url-input'),
     clearDriveBtn: document.getElementById('clear-drive-btn'),
+    folderValidIcon: document.getElementById('folder-valid-icon'),
     folderIdFeedback: document.getElementById('folder-id-feedback'),
 
     // Selfie input
@@ -50,26 +52,29 @@
     openCameraBtn: document.getElementById('open-camera-btn'),
     selfiePreviewContainer: document.getElementById('selfie-preview-container'),
     selfiePreviewImg: document.getElementById('selfie-preview-img'),
-    selfieFaceStatus: document.getElementById('selfie-face-status'),
+    selfieFaceBadge: document.getElementById('selfie-face-badge'),
+    selfieFaceHint: document.getElementById('selfie-face-hint'),
     removeSelfieBtn: document.getElementById('remove-selfie-btn'),
 
-    // Threshold & Scan
+    // Threshold & Scan CTA
     thresholdSlider: document.getElementById('threshold-slider'),
     thresholdValue: document.getElementById('threshold-value'),
     startScanBtn: document.getElementById('start-scan-btn'),
     startScanLabel: document.getElementById('start-scan-label'),
     stopScanBtn: document.getElementById('stop-scan-btn'),
 
-    // Results & Progress
+    // Live Scanning Card & Gallery
     resultsSection: document.getElementById('results-section'),
+    currentScanThumb: document.getElementById('current-scan-thumb'),
+    currentScanPlaceholder: document.getElementById('current-scan-placeholder'),
     progressText: document.getElementById('progress-text'),
+    currentPhotoName: document.getElementById('current-photo-name'),
     progressPercent: document.getElementById('progress-percent'),
     progressBarFill: document.getElementById('progress-bar-fill'),
-    statTotal: document.getElementById('stat-total'),
-    statScanned: document.getElementById('stat-scanned'),
     statMatched: document.getElementById('stat-matched'),
-    statFailed: document.getElementById('stat-failed'),
     galleryCount: document.getElementById('gallery-count'),
+    downloadZipBtn: document.getElementById('download-zip-btn'),
+    downloadZipLabel: document.getElementById('download-zip-label'),
     galleryEmpty: document.getElementById('gallery-empty'),
     galleryEmptyText: document.getElementById('gallery-empty-text'),
     galleryGrid: document.getElementById('gallery-grid'),
@@ -107,12 +112,12 @@
   // =========================================================================
   function showAlert(message, type = 'info') {
     const styles = {
-      info: 'border-sky-500/30 bg-sky-500/10 text-sky-200',
-      success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200',
-      warning: 'border-amber-500/30 bg-amber-500/10 text-amber-200',
-      error: 'border-rose-500/30 bg-rose-500/10 text-rose-200',
+      info: 'border-blue-200 bg-blue-50 text-blue-800',
+      success: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+      warning: 'border-amber-200 bg-amber-50 text-amber-800',
+      error: 'border-rose-200 bg-rose-50 text-rose-800',
     };
-    el.appAlert.className = `mb-6 rounded-xl border px-4 py-3 text-sm ${styles[type] || styles.info}`;
+    el.appAlert.className = `mx-auto mb-6 max-w-4xl rounded-2xl border px-4 py-3 text-sm ${styles[type] || styles.info}`;
     el.appAlert.textContent = message;
     el.appAlert.classList.remove('hidden');
   }
@@ -144,10 +149,9 @@
 
   // =========================================================================
   // Manajemen Konfigurasi URL API yang Aman (Client-Side)
-  // Urutan prioritas:
-  // 1. Parameter URL ?api=... (simpan ke localStorage + bersihkan URL)
+  // 1. Query parameter ?api=... (simpan ke localStorage + bersihkan URL)
   // 2. localStorage ('sortirfoto_api_url')
-  // 3. CONFIG.APPS_SCRIPT_URL (dari config.local.js lokal jika ada)
+  // 3. CONFIG.APPS_SCRIPT_URL (dari config.local.js jika tersedia)
   // =========================================================================
   function getLocalConfigUrl() {
     if (typeof CONFIG !== 'undefined' && CONFIG && typeof CONFIG.APPS_SCRIPT_URL === 'string') {
@@ -164,10 +168,9 @@
       try {
         localStorage.setItem(STORAGE_KEY_API_URL, queryApi);
       } catch {
-        // Abaikan jika storage diblokir browser
+        // Abaikan jika storage diblokir
       }
 
-      // Bersihkan parameter ?api dari address bar agar link tetap bersih
       params.delete('api');
       const remainingQuery = params.toString();
       const cleanUrl = `${window.location.pathname}${remainingQuery ? `?${remainingQuery}` : ''}${window.location.hash}`;
@@ -176,7 +179,7 @@
       state.apiUrl = queryApi;
       state.apiSource = 'query';
       updateApiStatusUI();
-      showAlert('URL server API berhasil diterapkan dan disimpan secara aman di browser Anda.', 'success');
+      showAlert('URL Server API berhasil diterapkan dan disimpan di browser Anda.', 'success');
       return;
     }
 
@@ -209,22 +212,20 @@
 
   function updateApiStatusUI() {
     const sourceLabels = {
-      query: 'Parameter URL (disimpan ke browser)',
+      query: 'Parameter URL (tersimpan di browser)',
       localStorage: 'Penyimpanan Browser (localStorage)',
       config: 'Konfigurasi Lokal (config.local.js)',
       none: 'Belum diatur',
     };
 
     if (state.apiUrl) {
-      el.apiStatusDot.className = 'h-2 w-2 rounded-full bg-emerald-400';
+      el.apiStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-emerald-500';
       el.apiStatusText.textContent = 'API Terhubung';
-      el.apiStatusTextShort.textContent = 'API OK';
-      el.settingsSourceInfo.innerHTML = `Sumber konfigurasi aktif: <strong class="text-emerald-300">${sourceLabels[state.apiSource]}</strong>`;
+      el.settingsSourceInfo.innerHTML = `Sumber aktif: <strong class="text-emerald-700">${sourceLabels[state.apiSource]}</strong>`;
     } else {
-      el.apiStatusDot.className = 'h-2 w-2 rounded-full bg-rose-400';
+      el.apiStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-rose-500';
       el.apiStatusText.textContent = 'API Belum Diatur';
-      el.apiStatusTextShort.textContent = 'Set API';
-      el.settingsSourceInfo.innerHTML = 'Sumber konfigurasi aktif: <strong class="text-rose-300">Belum diatur</strong>';
+      el.settingsSourceInfo.innerHTML = 'Sumber aktif: <strong class="text-rose-600">Belum diatur</strong>';
     }
 
     updateScanButtonState();
@@ -266,7 +267,7 @@
     state.apiSource = 'localStorage';
     updateApiStatusUI();
     el.settingsDialog.close();
-    showAlert('URL Server API berhasil disimpan ke browser.', 'success');
+    showAlert('URL Server API berhasil disimpan di browser.', 'success');
   }
 
   function handleClearApiUrl() {
@@ -294,7 +295,9 @@
   // Pemuatan Model AI (@vladmandic/face-api)
   // =========================================================================
   async function loadFaceApiModels() {
-    el.aiStatusDot.className = 'h-2 w-2 rounded-full bg-amber-400 animate-pulse';
+    el.aiStatusBadge.className =
+      'inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700';
+    el.aiStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse';
     el.aiStatusText.textContent = 'Memuat AI...';
 
     try {
@@ -309,18 +312,21 @@
       ]);
 
       state.aiReady = true;
-      el.aiStatusDot.className = 'h-2 w-2 rounded-full bg-emerald-400';
+      el.aiStatusBadge.className =
+        'inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700';
+      el.aiStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-emerald-500';
       el.aiStatusText.textContent = 'AI Siap';
       updateScanButtonState();
 
-      // Jika pengguna sudah upload selfie sebelum model selesai dimuat, langsung proses
       if (el.selfiePreviewImg.src && !el.selfiePreviewContainer.classList.contains('hidden') && !state.referenceDescriptor) {
         await extractReferenceDescriptor();
       }
     } catch (err) {
       console.error('Gagal memuat model AI:', err);
       state.aiReady = false;
-      el.aiStatusDot.className = 'h-2 w-2 rounded-full bg-rose-500';
+      el.aiStatusBadge.className =
+        'inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700';
+      el.aiStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-rose-500';
       el.aiStatusText.textContent = 'AI Gagal';
       showAlert('Gagal memuat model AI pengenalan wajah. Periksa koneksi internet lalu muat ulang halaman.', 'error');
     }
@@ -358,14 +364,20 @@
     state.folderId = folderId;
 
     if (!rawValue.trim()) {
-      el.folderIdFeedback.className = 'mt-2.5 flex items-center gap-2 text-xs text-slate-400';
-      el.folderIdFeedback.innerHTML = '<span>Pastikan folder diatur ke <strong class="text-slate-300">Siapa saja yang memiliki link</strong>.</span>';
+      el.folderValidIcon.classList.add('hidden');
+      el.folderValidIcon.classList.remove('flex');
+      el.folderIdFeedback.className = 'mt-2.5 min-h-[20px] text-xs text-slate-500';
+      el.folderIdFeedback.textContent = '';
     } else if (folderId) {
-      el.folderIdFeedback.className = 'mt-2.5 flex items-center gap-2 text-xs text-emerald-400';
-      el.folderIdFeedback.innerHTML = `<span>✓ Folder ID terdeteksi:</span> <code class="rounded bg-surface-950 px-1.5 py-0.5 font-mono text-[11px] text-emerald-300 ring-1 ring-emerald-500/25">${escapeHtml(folderId)}</code>`;
+      el.folderValidIcon.classList.remove('hidden');
+      el.folderValidIcon.classList.add('flex');
+      el.folderIdFeedback.className = 'mt-2.5 min-h-[20px] flex items-center gap-1.5 text-xs text-emerald-700';
+      el.folderIdFeedback.innerHTML = `<span>Folder ID valid:</span> <code class="rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 border border-emerald-200">${escapeHtml(folderId)}</code>`;
     } else {
-      el.folderIdFeedback.className = 'mt-2.5 flex items-center gap-2 text-xs text-amber-400';
-      el.folderIdFeedback.textContent = 'Format link folder Google Drive belum dikenali. Periksa kembali tautan Anda.';
+      el.folderValidIcon.classList.add('hidden');
+      el.folderValidIcon.classList.remove('flex');
+      el.folderIdFeedback.className = 'mt-2.5 min-h-[20px] text-xs text-amber-700';
+      el.folderIdFeedback.textContent = 'Format link folder Google Drive belum dikenali.';
     }
 
     updateScanButtonState();
@@ -374,15 +386,16 @@
   // =========================================================================
   // Input Wajah Patokan (Upload Galeri & Kamera)
   // =========================================================================
-  function setSelfieStatus(message, tone = 'neutral') {
-    const tones = {
-      neutral: 'border-slate-700/70 bg-surface-950 text-slate-300',
-      success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
-      warning: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
-      error: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
+  function setSelfieStatus(badgeText, hintText, tone = 'neutral') {
+    const badgeStyles = {
+      neutral: 'border-slate-200 bg-white text-slate-700',
+      success: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+      warning: 'border-amber-200 bg-amber-50 text-amber-700',
+      error: 'border-rose-200 bg-rose-50 text-rose-700',
     };
-    el.selfieFaceStatus.className = `w-full rounded-xl border px-3 py-2 text-xs ${tones[tone] || tones.neutral}`;
-    el.selfieFaceStatus.textContent = message;
+    el.selfieFaceBadge.className = `inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${badgeStyles[tone] || badgeStyles.neutral}`;
+    el.selfieFaceBadge.textContent = badgeText;
+    el.selfieFaceHint.textContent = hintText;
   }
 
   function resetReferenceSelfie() {
@@ -402,7 +415,7 @@
 
   async function loadReferenceImageFromBlob(blob) {
     if (!blob || !blob.type.startsWith('image/')) {
-      showAlert('File yang dipilih harus berupa gambar (JPG, PNG, WebP).', 'warning');
+      showAlert('File harus berupa gambar (JPG, PNG, atau WebP).', 'warning');
       return;
     }
 
@@ -417,7 +430,7 @@
     el.selfiePreviewContainer.classList.remove('hidden');
     el.selfiePreviewContainer.classList.add('flex');
     el.removeSelfieBtn.classList.remove('hidden');
-    setSelfieStatus('Memuat foto & mendeteksi wajah...', 'neutral');
+    setSelfieStatus('Menganalisis wajah...', 'Memuat gambar referensi untuk ekstraksi fitur wajah.', 'neutral');
     updateScanButtonState();
 
     await new Promise((resolve, reject) => {
@@ -427,7 +440,7 @@
     });
 
     if (!state.aiReady) {
-      setSelfieStatus('Foto siap. Menunggu model AI selesai dimuat...', 'neutral');
+      setSelfieStatus('Menunggu AI...', 'Foto sudah siap, menunggu model AI selesai dimuat.', 'neutral');
       return;
     }
 
@@ -436,7 +449,7 @@
 
   async function extractReferenceDescriptor() {
     try {
-      setSelfieStatus('Menganalisis fitur wajah patokan...', 'neutral');
+      setSelfieStatus('Menganalisis wajah...', 'Mendeteksi titik fitur wajah pada foto selfie.', 'neutral');
 
       const detections = await faceapi
         .detectAllFaces(el.selfiePreviewImg)
@@ -445,12 +458,15 @@
 
       if (!detections || detections.length === 0) {
         state.referenceDescriptor = null;
-        setSelfieStatus('Wajah tidak terdeteksi. Gunakan foto selfie yang lebih terang dan menghadap kamera.', 'error');
+        setSelfieStatus(
+          'Wajah tidak ditemukan',
+          'Gunakan foto selfie yang lebih terang dan menghadap langsung ke kamera.',
+          'error'
+        );
         updateScanButtonState();
         return;
       }
 
-      // Ambil wajah dengan area terbesar jika ada lebih dari satu wajah
       detections.sort((a, b) => {
         const areaA = a.detection.box.width * a.detection.box.height;
         const areaB = b.detection.box.width * b.detection.box.height;
@@ -460,16 +476,20 @@
       state.referenceDescriptor = detections[0].descriptor;
 
       if (detections.length > 1) {
-        setSelfieStatus(`Terdeteksi ${detections.length} wajah — wajah terbesar dipilih sebagai patokan.`, 'warning');
+        setSelfieStatus(
+          'Wajah terdeteksi ✓',
+          `Terdeteksi ${detections.length} wajah; wajah terbesar dipilih sebagai patokan.`,
+          'warning'
+        );
       } else {
-        setSelfieStatus('✓ Wajah patokan berhasil dikenali dan siap digunakan.', 'success');
+        setSelfieStatus('Wajah terdeteksi ✓', 'Foto patokan siap digunakan untuk pemindaian.', 'success');
       }
 
       updateScanButtonState();
     } catch (err) {
       console.error('Error ekstraksi wajah patokan:', err);
       state.referenceDescriptor = null;
-      setSelfieStatus('Terjadi kesalahan saat menganalisis wajah patokan.', 'error');
+      setSelfieStatus('Gagal memproses', 'Terjadi kesalahan saat menganalisis foto selfie.', 'error');
       updateScanButtonState();
     }
   }
@@ -481,7 +501,7 @@
     el.cameraError.textContent = '';
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      el.cameraError.textContent = 'Browser ini tidak mendukung akses kamera atau halaman tidak dibuka melalui HTTPS.';
+      el.cameraError.textContent = 'Browser tidak mendukung kamera atau halaman tidak dibuka melalui HTTPS.';
       el.cameraError.classList.remove('hidden');
       return;
     }
@@ -500,7 +520,7 @@
       el.cameraVideo.srcObject = stream;
     } catch (err) {
       console.error('Gagal membuka kamera:', err);
-      el.cameraError.textContent = 'Tidak dapat mengakses kamera. Pastikan izin kamera telah diberikan.';
+      el.cameraError.textContent = 'Tidak dapat mengakses kamera. Pastikan izin kamera telah diaktifkan.';
       el.cameraError.classList.remove('hidden');
     }
   }
@@ -548,7 +568,7 @@
   }
 
   // =========================================================================
-  // Fetch Daftar Foto dari Apps Script & Pemindaian Wajah
+  // Fetch Daftar Foto, Live Scanning & Galeri
   // =========================================================================
   function normalizePhotoList(payload) {
     if (!payload) return [];
@@ -600,56 +620,76 @@
   }
 
   function distanceToSimilarityPercent(distance) {
-    const score = Math.max(0, Math.min(100, Math.round((1 - distance) * 100)));
-    return score;
+    return Math.max(0, Math.min(100, Math.round((1 - distance) * 100)));
+  }
+
+  function setCurrentThumbnailPreview(photo) {
+    if (!photo || !photo.thumbUrl) {
+      el.currentScanThumb.classList.add('hidden');
+      el.currentScanPlaceholder.classList.remove('hidden');
+      el.currentPhotoName.textContent = 'Menyiapkan daftar foto...';
+      return;
+    }
+
+    el.currentScanThumb.src = photo.thumbUrl;
+    el.currentScanThumb.classList.remove('hidden');
+    el.currentScanPlaceholder.classList.add('hidden');
+    el.currentPhotoName.textContent = `Memeriksa: ${photo.name}`;
   }
 
   function appendMatchedCard(photo, distance) {
     el.galleryEmpty.classList.add('hidden');
 
     const similarity = distanceToSimilarityPercent(distance);
+    state.matchedPhotos.push({ ...photo, similarity, distance });
+    el.downloadZipBtn.classList.remove('hidden');
+
     const card = document.createElement('article');
     card.className =
-      'card-enter group flex flex-col overflow-hidden rounded-2xl border border-slate-800 bg-surface-900 shadow-lg shadow-black/25 transition hover:border-sky-500/50';
+      'card-enter group cursor-pointer overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md';
 
     card.innerHTML = `
-      <div class="relative aspect-square w-full cursor-pointer overflow-hidden bg-surface-950" data-preview-trigger>
+      <div class="relative aspect-[4/5] w-full overflow-hidden bg-slate-100">
         <img
           src="${escapeAttr(photo.thumbUrl)}"
           alt="${escapeAttr(photo.name)}"
           crossorigin="anonymous"
           loading="lazy"
-          class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+          class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
         />
         <span
-          class="absolute right-2 top-2 rounded-full bg-slate-950/80 px-2 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-emerald-500/40 backdrop-blur-sm"
+          class="absolute right-2.5 top-2.5 rounded-full border border-white/60 bg-white/90 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-900 shadow-sm backdrop-blur-sm"
           title="Jarak Euclidean: ${distance.toFixed(3)}"
         >
-          ${similarity}% cocok
+          ${similarity}% Cocok
         </span>
       </div>
-      <div class="flex flex-1 flex-col justify-between gap-2.5 p-3">
-        <p class="truncate text-xs font-medium text-slate-200" title="${escapeAttr(photo.name)}">
+      <div class="flex items-center justify-between gap-2 px-3.5 py-2.5">
+        <p class="truncate text-xs font-medium text-slate-700" title="${escapeAttr(photo.name)}">
           ${escapeHtml(photo.name)}
         </p>
         <a
           href="${escapeAttr(photo.downloadUrl)}"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-300 ring-1 ring-inset ring-sky-500/30 transition hover:bg-sky-500 hover:text-slate-950"
+          data-direct-download
+          class="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-blue-50 hover:text-blue-600"
+          title="Download Foto Asli"
+          aria-label="Download ${escapeAttr(photo.name)}"
         >
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
-          Unduh Asli
         </a>
       </div>
     `;
 
-    const previewTrigger = card.querySelector('[data-preview-trigger]');
-    previewTrigger.addEventListener('click', () => {
+    card.addEventListener('click', (event) => {
+      if (event.target.closest('[data-direct-download]')) {
+        return;
+      }
       openLightbox(photo, similarity, distance);
     });
 
@@ -658,21 +698,18 @@
 
   function openLightbox(photo, similarity, distance) {
     el.lightboxTitle.textContent = photo.name;
-    el.lightboxMeta.textContent = `Tingkat kemiripan ${similarity}% (jarak: ${distance.toFixed(3)})`;
+    el.lightboxMeta.textContent = `${similarity}% Cocok • Jarak ${distance.toFixed(3)}`;
     el.lightboxImg.src = photo.thumbUrl;
     el.lightboxDownloadBtn.href = photo.downloadUrl;
     el.lightboxDialog.showModal();
   }
 
-  function updateProgressUI(scanned, total, matched, failed, customLabel = '') {
+  function updateProgressUI(scanned, total, matched, customLabel = '') {
     const pct = total > 0 ? Math.round((scanned / total) * 100) : 0;
-    el.progressText.textContent = customLabel || `Memindai ${scanned} dari ${total} foto...`;
+    el.progressText.textContent = customLabel || `Memindai ${scanned} / ${total} foto`;
     el.progressPercent.textContent = `${pct}%`;
     el.progressBarFill.style.width = `${pct}%`;
-    el.statTotal.textContent = String(total);
-    el.statScanned.textContent = String(scanned);
     el.statMatched.textContent = String(matched);
-    el.statFailed.textContent = String(failed);
     el.galleryCount.textContent = String(matched);
   }
 
@@ -696,22 +733,25 @@
     }
 
     if (!state.aiReady) {
-      showAlert('Model AI masih dimuat. Tunggu hingga status AI berubah menjadi Siap.', 'info');
+      showAlert('Model AI masih dimuat. Tunggu hingga status berubah menjadi AI Siap.', 'info');
       return;
     }
 
     state.isScanning = true;
     state.abortRequested = false;
+    state.matchedPhotos = [];
     updateScanButtonState();
     el.startScanLabel.textContent = 'Sedang Memindai...';
     el.stopScanBtn.classList.remove('hidden');
+    el.downloadZipBtn.classList.add('hidden');
 
-    // Reset galeri & tampilkan section hasil
+    // Reset galeri & tampilkan Live Scanning Card
     el.resultsSection.classList.remove('hidden');
     el.galleryGrid.innerHTML = '';
     el.galleryEmpty.classList.remove('hidden');
     el.galleryEmptyText.textContent = 'Mengambil daftar foto dari Google Drive...';
-    updateProgressUI(0, 0, 0, 0, 'Menghubungi server Apps Script...');
+    setCurrentThumbnailPreview(null);
+    updateProgressUI(0, 0, 0, 'Menghubungi server Apps Script...');
 
     el.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
@@ -728,7 +768,8 @@
       const photos = normalizePhotoList(payload);
 
       if (photos.length === 0) {
-        updateProgressUI(0, 0, 0, 0, 'Tidak ada foto ditemukan di folder ini.');
+        updateProgressUI(0, 0, 0, 'Tidak ada foto ditemukan');
+        el.currentPhotoName.textContent = 'Folder kosong atau tidak dapat diakses publik.';
         el.galleryEmptyText.textContent = 'Folder Google Drive tidak berisi foto atau tidak dapat diakses publik.';
         showAlert('Tidak ditemukan file foto di folder Google Drive tersebut.', 'warning');
         return;
@@ -739,16 +780,17 @@
 
       let scanned = 0;
       let matched = 0;
-      let failed = 0;
       const total = photos.length;
 
       el.galleryEmptyText.textContent = 'Menunggu foto yang cocok dengan wajah patokan...';
-      updateProgressUI(0, total, 0, 0);
+      updateProgressUI(0, total, 0);
 
       for (const photo of photos) {
         if (state.abortRequested) {
           break;
         }
+
+        setCurrentThumbnailPreview(photo);
 
         try {
           const img = await loadCorsImage(photo.thumbUrl);
@@ -773,40 +815,127 @@
           }
         } catch (imgErr) {
           console.warn(`Lewati foto "${photo.name}":`, imgErr.message);
-          failed += 1;
         }
 
         scanned += 1;
-        updateProgressUI(scanned, total, matched, failed);
+        updateProgressUI(scanned, total, matched);
 
-        // Beri jeda singkat ke main thread agar UI tetap responsif
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
 
       if (state.abortRequested) {
-        updateProgressUI(scanned, total, matched, failed, `Pemindaian dihentikan (${scanned} dari ${total} foto dipindai).`);
+        updateProgressUI(scanned, total, matched, `Dihentikan (${scanned} / ${total} foto)`);
+        el.currentPhotoName.textContent = `Ditemukan ${matched} foto cocok sebelum dihentikan.`;
         showAlert(`Pemindaian dihentikan. Ditemukan ${matched} foto yang cocok sejauh ini.`, 'info');
       } else {
-        updateProgressUI(scanned, total, matched, failed, `Selesai! ${matched} foto cocok ditemukan dari ${total} foto.`);
+        updateProgressUI(scanned, total, matched, `Selesai (${scanned} / ${total} foto)`);
+        el.currentPhotoName.textContent = `Selesai memindai seluruh folder • ${matched} foto cocok.`;
         if (matched === 0) {
-          el.galleryEmptyText.textContent = 'Tidak ada foto yang cocok ditemukan. Coba geser slider toleransi sedikit lebih longgar.';
-          showAlert('Pemindaian selesai, namun belum ada foto yang cocok. Coba naikkan toleransi kemiripan.', 'info');
+          el.galleryEmptyText.textContent = 'Belum ada foto yang cocok. Coba atur toleransi kemiripan menjadi lebih longgar.';
+          showAlert('Pemindaian selesai, belum ada foto yang cocok ditemukan.', 'info');
         } else {
           showAlert(`Pemindaian selesai! Ditemukan ${matched} foto yang cocok.`, 'success');
         }
       }
     } catch (err) {
       console.error('Error saat memindai:', err);
-      updateProgressUI(0, 0, 0, 0, 'Pemindaian gagal.');
+      updateProgressUI(0, 0, 0, 'Pemindaian gagal');
+      el.currentPhotoName.textContent = err.message;
       el.galleryEmptyText.textContent = 'Terjadi kesalahan saat mengambil daftar foto.';
       showAlert(`Gagal memproses folder: ${err.message}`, 'error');
     } finally {
       state.isScanning = false;
       state.abortRequested = false;
-      el.startScanLabel.textContent = 'Mulai Pindai Foto';
+      el.startScanLabel.textContent = 'Mulai Cari Foto';
       el.stopScanBtn.classList.add('hidden');
       updateScanButtonState();
     }
+  }
+
+  // =========================================================================
+  // Download Massal (.ZIP) menggunakan JSZip
+  // =========================================================================
+  async function downloadAllAsZip() {
+    if (state.matchedPhotos.length === 0) return;
+
+    if (typeof JSZip === 'undefined') {
+      showAlert('Library JSZip belum siap. Muat ulang halaman lalu coba lagi.', 'error');
+      return;
+    }
+
+    el.downloadZipBtn.disabled = true;
+    const total = state.matchedPhotos.length;
+    const zip = new JSZip();
+    const usedNames = new Map();
+    let addedCount = 0;
+
+    try {
+      for (let i = 0; i < total; i += 1) {
+        const photo = state.matchedPhotos[i];
+        el.downloadZipLabel.textContent = `Menyiapkan ZIP (${i + 1}/${total})...`;
+
+        let blob = null;
+        // Coba ambil downloadUrl dulu, jika diblokir CORS fallback ke thumbUrl
+        for (const candidateUrl of [photo.downloadUrl, photo.thumbUrl]) {
+          if (!candidateUrl) continue;
+          try {
+            const resp = await fetch(candidateUrl, { mode: 'cors' });
+            if (resp.ok) {
+              const fetchedBlob = await resp.blob();
+              if (fetchedBlob && fetchedBlob.size > 0 && fetchedBlob.type.startsWith('image/')) {
+                blob = fetchedBlob;
+                break;
+              }
+            }
+          } catch {
+            // Fallback ke kandidat URL berikutnya
+          }
+        }
+
+        if (blob) {
+          const safeName = makeUniqueFilename(photo.name || `foto-${i + 1}.jpg`, usedNames);
+          zip.file(safeName, blob);
+          addedCount += 1;
+        }
+      }
+
+      if (addedCount === 0) {
+        showAlert('Browser tidak diizinkan mengunduh file lintas-origin secara langsung ke ZIP. Gunakan tombol Download pada masing-masing foto.', 'warning');
+        return;
+      }
+
+      el.downloadZipLabel.textContent = 'Membuat file ZIP...';
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const blobUrl = URL.createObjectURL(zipBlob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `SortirFoto-${state.folderId || 'hasil'}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+
+      showAlert(`Berhasil mengemas ${addedCount} dari ${total} foto ke dalam arsip ZIP.`, 'success');
+    } catch (err) {
+      console.error('Gagal membuat ZIP:', err);
+      showAlert(`Gagal membuat file ZIP: ${err.message}`, 'error');
+    } finally {
+      el.downloadZipBtn.disabled = false;
+      el.downloadZipLabel.textContent = 'Download Semua (.ZIP)';
+    }
+  }
+
+  function makeUniqueFilename(rawName, usedNames) {
+    const clean = rawName.replace(/[<>:"/\\|?*]+/g, '_');
+    const count = usedNames.get(clean) || 0;
+    usedNames.set(clean, count + 1);
+    if (count === 0) return clean;
+
+    const dotIndex = clean.lastIndexOf('.');
+    if (dotIndex > 0) {
+      return `${clean.slice(0, dotIndex)} (${count})${clean.slice(dotIndex)}`;
+    }
+    return `${clean} (${count})`;
   }
 
   // =========================================================================
@@ -865,14 +994,14 @@
 
     el.selfieDropzone.addEventListener('dragover', (event) => {
       event.preventDefault();
-      el.selfieDropzone.classList.add('border-sky-400', 'bg-surface-950');
+      el.selfieDropzone.classList.add('border-blue-500', 'bg-blue-50/60');
     });
     el.selfieDropzone.addEventListener('dragleave', () => {
-      el.selfieDropzone.classList.remove('border-sky-400', 'bg-surface-950');
+      el.selfieDropzone.classList.remove('border-blue-500', 'bg-blue-50/60');
     });
     el.selfieDropzone.addEventListener('drop', (event) => {
       event.preventDefault();
-      el.selfieDropzone.classList.remove('border-sky-400', 'bg-surface-950');
+      el.selfieDropzone.classList.remove('border-blue-500', 'bg-blue-50/60');
       const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
       if (file) loadReferenceImageFromBlob(file);
     });
@@ -898,12 +1027,13 @@
       el.thresholdValue.textContent = state.threshold.toFixed(2);
     });
 
-    // Scan controls
+    // Scan & ZIP controls
     el.startScanBtn.addEventListener('click', startScan);
     el.stopScanBtn.addEventListener('click', () => {
       state.abortRequested = true;
       el.progressText.textContent = 'Menghentikan pemindaian...';
     });
+    el.downloadZipBtn.addEventListener('click', downloadAllAsZip);
   }
 
   function init() {

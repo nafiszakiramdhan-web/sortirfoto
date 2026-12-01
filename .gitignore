@@ -12,5 +12,5 @@ desktop.ini
 .idea/
 *.log
 
-# Dependensi (jika suatu saat digunakan secara lokal)
+# Dependensi lokal
 node_modules/
