@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>SortirFoto — Pencari Foto Wajah Google Drive</title>
+  <meta name="description" content="Cari dan sortir foto berdasarkan pengenalan wajah langsung di browser dari folder publik Google Drive." />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            surface: {
+              950: '#070b14',
+              900: '#0d1424',
+              800: '#141e33',
+              700: '#1e2c48',
+            },
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Google Fonts: Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    body {
+      background-color: #070b14;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 50% -15%, rgba(56, 189, 248, 0.14), transparent 70%),
+        radial-gradient(ellipse 60% 40% at 100% 10%, rgba(99, 102, 241, 0.1), transparent 65%);
+      min-height: 100dvh;
+    }
+
+    dialog::backdrop {
+      background: rgba(2, 6, 23, 0.78);
+      backdrop-filter: blur(6px);
+    }
+
+    dialog[open] {
+      animation: modalFadeIn 0.18s ease-out;
+    }
+
+    @keyframes modalFadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.98);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    @keyframes cardPopIn {
+      from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.97);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .card-enter {
+      animation: cardPopIn 0.25s ease-out both;
+    }
+
+    /* Custom range slider */
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+  </style>
+</head>
+<body class="font-sans text-slate-100 antialiased selection:bg-sky-500/30 selection:text-sky-200">
+  <!-- Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-surface-950/85 backdrop-blur-md">
+    <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 text-slate-950 shadow-lg shadow-sky-500/20">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+            <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+            <circle cx="12" cy="10" r="3" />
+            <path d="M7 18c1.2-2.2 3-3 5-3s3.8.8 5 3" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="truncate text-lg font-extrabold tracking-tight text-white sm:text-xl">
+            Sortir<span class="text-sky-400">Foto</span>
+          </h1>
+          <p class="hidden text-xs text-slate-400 sm:block">Pencari Foto Wajah Google Drive • 100% Client-Side</p>
+        </div>
+      </div>
+
+      <!-- Status Indicators & Settings Button -->
+      <div class="flex items-center gap-2 sm:gap-2.5">
+        <!-- AI Status Pill -->
+        <div id="ai-status-badge" class="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-surface-900 px-2.5 py-1 text-xs font-medium text-slate-300" title="Status Model AI Face Recognition">
+          <span id="ai-status-dot" class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="ai-status-text" class="max-w-[100px] truncate sm:max-w-none">Memuat AI...</span>
+        </div>
+
+        <!-- API Status Pill -->
+        <button type="button" id="api-status-badge" class="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-surface-900 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-surface-800 focus:outline-none focus:ring-2 focus:ring-sky-400/60" title="Status Koneksi API Apps Script">
+          <span id="api-status-dot" class="h-2 w-2 rounded-full bg-rose-400"></span>
+          <span id="api-status-text" class="hidden sm:inline">API Belum Diatur</span>
+          <span id="api-status-text-short" class="sm:hidden">API</span>
+        </button>
+
+        <!-- Pengaturan Server Button -->
+        <button type="button" id="open-settings-btn" class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-surface-900 text-slate-200 transition hover:border-sky-500/60 hover:bg-surface-800 hover:text-sky-300 focus:outline-none focus:ring-2 focus:ring-sky-400/60" aria-label="Pengaturan Server" title="Pengaturan Server (URL Apps Script)">
+          <span class="text-base leading-none" aria-hidden="true">⚙️</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
+    <!-- Intro Banner -->
+    <section class="mb-6 rounded-2xl border border-slate-800/80 bg-surface-900/70 p-4 sm:p-5">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 class="text-base font-bold text-white sm:text-lg">Temukan Foto Anda dalam Hitungan Detik</h2>
+          <p class="mt-0.5 text-sm text-slate-400">
+            Tempel tautan folder publik Google Drive dan unggah foto selfie. Pemindaian wajah berjalan sepenuhnya di perangkat Anda.
+          </p>
+        </div>
+        <div class="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/20 sm:self-center">
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+          Privasi Terjaga
+        </div>
+      </div>
+    </section>
+
+    <!-- Global Alert Box -->
+    <div id="app-alert" role="status" aria-live="polite" class="mb-6 hidden rounded-xl border px-4 py-3 text-sm"></div>
+
+    <!-- Setup Grid -->
+    <section class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <!-- Left Column: Drive Folder + Tolerance + Action -->
+      <div class="flex flex-col gap-5 lg:col-span-7">
+        <!-- Step 1: Google Drive Folder Link -->
+        <div class="rounded-2xl border border-slate-800 bg-surface-900/90 p-5 shadow-xl shadow-black/20">
+          <div class="mb-3 flex items-center justify-between">
+            <label for="drive-url-input" class="flex items-center gap-2 text-sm font-semibold text-white">
+              <span class="flex h-6 w-6 items-center justify-center rounded-full bg-sky-500/15 text-xs font-bold text-sky-400 ring-1 ring-sky-500/30">1</span>
+              Tautan Folder Google Drive Publik
+            </label>
+            <button type="button" id="clear-drive-btn" class="hidden text-xs font-medium text-slate-400 transition hover:text-slate-200">
+              Bersihkan
+            </button>
+          </div>
+
+          <div class="relative">
+            <input
+              id="drive-url-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Tempel link folder Google Drive atau Folder ID..."
+              class="w-full rounded-xl border border-slate-700/90 bg-surface-950 px-3.5 py-3 text-sm text-white placeholder-slate-500 transition focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/25"
+            />
+          </div>
+
+          <div id="folder-id-feedback" class="mt-2.5 flex items-center gap-2 text-xs text-slate-400">
+            <span>Pastikan folder diatur ke <strong class="text-slate-300">Siapa saja yang memiliki link</strong>.</span>
+          </div>
+        </div>
+
+        <!-- Step 3: Tolerance & Scan Trigger -->
+        <div class="rounded-2xl border border-slate-800 bg-surface-900/90 p-5 shadow-xl shadow-black/20">
+          <div class="mb-3 flex items-center justify-between">
+            <label for="threshold-slider" class="flex items-center gap-2 text-sm font-semibold text-white">
+              <span class="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500/15 text-xs font-bold text-indigo-300 ring-1 ring-indigo-500/30">3</span>
+              Toleransi Kemiripan Wajah
+            </label>
+            <span id="threshold-value" class="rounded-lg bg-surface-950 px-2.5 py-1 font-mono text-xs font-bold text-sky-400 ring-1 ring-slate-700">0.52</span>
+          </div>
+
+          <input
+            id="threshold-slider"
+            type="range"
+            min="0.35"
+            max="0.65"
+            step="0.01"
+            value="0.52"
+            class="h-2 w-full cursor-pointer rounded-lg bg-surface-800"
+          />
+
+          <div class="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+            <span>0.35 (Sangat Ketat)</span>
+            <span>0.52 (Disarankan)</span>
+            <span>0.65 (Longgar)</span>
+          </div>
+
+          <div class="mt-5 flex flex-col gap-2.5 sm:flex-row">
+            <button
+              type="button"
+              id="start-scan-btn"
+              disabled
+              class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-sky-500/20 transition hover:from-sky-400 hover:to-indigo-400 focus:outline-none focus:ring-2 focus:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
+            >
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <span id="start-scan-label">Mulai Pindai Foto</span>
+            </button>
+
+            <button
+              type="button"
+              id="stop-scan-btn"
+              class="hidden inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-5 py-3 text-sm font-semibold text-rose-300 transition hover:bg-rose-500/25 focus:outline-none focus:ring-2 focus:ring-rose-400/60"
+            >
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              Hentikan
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Step 2 Reference Face Input -->
+      <div class="lg:col-span-5">
+        <div class="flex h-full flex-col rounded-2xl border border-slate-800 bg-surface-900/90 p-5 shadow-xl shadow-black/20">
+          <div class="mb-3 flex items-center justify-between">
+            <span class="flex items-center gap-2 text-sm font-semibold text-white">
+              <span class="flex h-6 w-6 items-center justify-center rounded-full bg-sky-500/15 text-xs font-bold text-sky-400 ring-1 ring-sky-500/30">2</span>
+              Wajah Patokan (Selfie)
+            </span>
+            <button type="button" id="remove-selfie-btn" class="hidden text-xs font-medium text-rose-400 transition hover:text-rose-300">
+              Ganti Foto
+            </button>
+          </div>
+
+          <input id="selfie-file-input" type="file" accept="image/*" class="hidden" />
+
+          <!-- Dropzone / Empty State -->
+          <div
+            id="selfie-dropzone"
+            class="flex flex-1 flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-700/80 bg-surface-950/60 p-5 text-center transition hover:border-sky-500/60 hover:bg-surface-950"
+          >
+            <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-800/90 text-sky-400">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M5 20c1.5-3.5 4.2-5 7-5s5.5 1.5 7 5" />
+              </svg>
+            </div>
+            <p class="text-sm font-medium text-slate-200">Pilih foto wajah yang jelas</p>
+            <p class="mt-1 text-xs text-slate-400">Menghadap depan, pencahayaan cukup, tidak tertutup.</p>
+
+            <div class="mt-4 flex w-full flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                id="upload-trigger-btn"
+                class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 text-xs font-semibold text-slate-100 transition hover:border-sky-500/60 hover:bg-surface-700 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+              >
+                <svg class="h-4 w-4 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                Unggah Galeri
+              </button>
+              <button
+                type="button"
+                id="open-camera-btn"
+                class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 text-xs font-semibold text-slate-100 transition hover:border-indigo-400/60 hover:bg-surface-700 focus:outline-none focus:ring-2 focus:ring-indigo-400/60"
+              >
+                <svg class="h-4 w-4 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                  <circle cx="12" cy="13" r="4" />
+                </svg>
+                Buka Kamera
+              </button>
+            </div>
+          </div>
+
+          <!-- Preview State -->
+          <div id="selfie-preview-container" class="hidden flex-1 flex-col items-center justify-between gap-3">
+            <div class="relative w-full overflow-hidden rounded-xl border border-slate-700/80 bg-surface-950">
+              <img
+                id="selfie-preview-img"
+                src=""
+                alt="Preview wajah patokan"
+                class="h-52 w-full object-contain bg-slate-950"
+              />
+            </div>
+            <div id="selfie-face-status" class="w-full rounded-xl border border-slate-700/70 bg-surface-950 px-3 py-2 text-xs text-slate-300">
+              Menganalisis wajah patokan...
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Progress & Live Results Section -->
+    <section id="results-section" class="mt-8 hidden">
+      <!-- Progress Card -->
+      <div id="progress-card" class="mb-6 rounded-2xl border border-slate-800 bg-surface-900/90 p-5 shadow-xl shadow-black/20">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <p id="progress-text" class="text-sm font-semibold text-white">Menyiapkan pemindaian...</p>
+          <span id="progress-percent" class="font-mono text-xs font-bold text-sky-400">0%</span>
+        </div>
+
+        <div class="h-2.5 w-full overflow-hidden rounded-full bg-surface-950 ring-1 ring-slate-800">
+          <div id="progress-bar-fill" class="h-full w-0 rounded-full bg-gradient-to-r from-sky-400 to-indigo-500 transition-all duration-300"></div>
+        </div>
+
+        <div class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div class="rounded-xl bg-surface-950/80 px-3 py-2 ring-1 ring-slate-800/80">
+            <p class="text-[11px] text-slate-400">Total Foto</p>
+            <p id="stat-total" class="text-base font-bold text-white">0</p>
+          </div>
+          <div class="rounded-xl bg-surface-950/80 px-3 py-2 ring-1 ring-slate-800/80">
+            <p class="text-[11px] text-slate-400">Dipindai</p>
+            <p id="stat-scanned" class="text-base font-bold text-sky-400">0</p>
+          </div>
+          <div class="rounded-xl bg-surface-950/80 px-3 py-2 ring-1 ring-slate-800/80">
+            <p class="text-[11px] text-slate-400">Cocok</p>
+            <p id="stat-matched" class="text-base font-bold text-emerald-400">0</p>
+          </div>
+          <div class="rounded-xl bg-surface-950/80 px-3 py-2 ring-1 ring-slate-800/80">
+            <p class="text-[11px] text-slate-400">Gagal Muat</p>
+            <p id="stat-failed" class="text-base font-bold text-amber-400">0</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gallery Header -->
+      <div class="mb-4 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <h3 class="text-base font-bold text-white sm:text-lg">Galeri Foto Cocok</h3>
+          <span id="gallery-count" class="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30">0</span>
+        </div>
+        <p class="hidden text-xs text-slate-400 sm:block">Foto yang cocok langsung muncul secara real-time</p>
+      </div>
+
+      <!-- Gallery Empty State -->
+      <div id="gallery-empty" class="rounded-2xl border border-dashed border-slate-800 bg-surface-900/50 px-6 py-10 text-center">
+        <p id="gallery-empty-text" class="text-sm text-slate-400">Menunggu foto yang cocok dengan wajah patokan...</p>
+      </div>
+
+      <!-- Live Gallery Grid -->
+      <div id="gallery-grid" class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4"></div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="mx-auto mt-10 max-w-5xl border-t border-slate-800/70 px-4 py-6 text-center text-xs text-slate-500 sm:px-6">
+    <p>SortirFoto • Berjalan 100% di sisi klien menggunakan <span class="text-slate-400">@vladmandic/face-api</span>.</p>
+  </footer>
+
+  <!-- Modal: Pengaturan Server -->
+  <dialog id="settings-dialog" class="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-surface-900 p-0 text-slate-100 shadow-2xl">
+    <form id="settings-form" method="dialog" class="p-5 sm:p-6">
+      <div class="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold text-white">⚙️ Pengaturan Server API</h2>
+          <p class="mt-1 text-xs text-slate-400">
+            URL Web App Apps Script disimpan hanya di penyimpanan lokal browser Anda (<code class="rounded bg-surface-950 px-1 py-0.5 text-sky-300">localStorage</code>).
+          </p>
+        </div>
+        <button type="button" id="close-settings-btn" class="rounded-lg p-1.5 text-slate-400 transition hover:bg-surface-800 hover:text-white" aria-label="Tutup pengaturan">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="settings-source-info" class="mb-4 rounded-xl border border-slate-800 bg-surface-950/80 px-3.5 py-2.5 text-xs text-slate-300">
+        Sumber konfigurasi aktif: <strong class="text-slate-100">Belum diatur</strong>
+      </div>
+
+      <div class="mb-4">
+        <label for="api-url-input" class="mb-1.5 block text-xs font-semibold text-slate-300">
+          URL Web App Google Apps Script
+        </label>
+        <input
+          id="api-url-input"
+          type="url"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Tempel URL Web App Apps Script Anda di sini..."
+          class="w-full rounded-xl border border-slate-700 bg-surface-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/25"
+        />
+        <p id="settings-error" class="mt-1.5 hidden text-xs text-rose-400"></p>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+        <button
+          type="button"
+          id="clear-api-btn"
+          class="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20"
+        >
+          Hapus dari Browser
+        </button>
+
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            id="cancel-settings-btn"
+            class="rounded-xl border border-slate-700 bg-surface-800 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-surface-700"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            id="save-api-btn"
+            class="rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-sky-400"
+          >
+            Simpan URL
+          </button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Kamera Selfie -->
+  <dialog id="camera-dialog" class="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-700/80 bg-surface-900 p-0 text-slate-100 shadow-2xl">
+    <div class="p-5">
+      <div class="mb-3 flex items-center justify-between">
+        <h2 class="text-base font-bold text-white">Ambil Foto Selfie</h2>
+        <button type="button" id="close-camera-btn" class="rounded-lg p-1.5 text-slate-400 transition hover:bg-surface-800 hover:text-white" aria-label="Tutup kamera">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="relative overflow-hidden rounded-xl border border-slate-700 bg-black">
+        <video id="camera-video" autoplay playsinline muted class="aspect-[4/3] w-full object-cover"></video>
+        <div class="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div class="h-44 w-36 rounded-full border-2 border-dashed border-sky-400/60"></div>
+        </div>
+      </div>
+      <canvas id="camera-canvas" class="hidden"></canvas>
+      <p id="camera-error" class="mt-2 hidden text-xs text-rose-400"></p>
+
+      <div class="mt-4 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          id="switch-camera-btn"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-surface-700"
+        >
+          Putar Kamera
+        </button>
+        <button
+          type="button"
+          id="capture-photo-btn"
+          class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-sky-400"
+        >
+          Ambil Foto
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: Lightbox Preview -->
+  <dialog id="lightbox-dialog" class="m-auto w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-slate-700/80 bg-surface-900 p-0 text-slate-100 shadow-2xl">
+    <div class="p-4 sm:p-5">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h3 id="lightbox-title" class="truncate text-sm font-bold text-white">Preview Foto</h3>
+          <p id="lightbox-meta" class="text-xs text-emerald-400"></p>
+        </div>
+        <button type="button" id="close-lightbox-btn" class="rounded-lg p-1.5 text-slate-400 transition hover:bg-surface-800 hover:text-white" aria-label="Tutup preview">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="overflow-hidden rounded-xl border border-slate-800 bg-black">
+        <img id="lightbox-img" src="" alt="Preview foto cocok" class="max-h-[65vh] w-full object-contain" />
+      </div>
+
+      <div class="mt-4 flex justify-end">
+        <a
+          id="lightbox-download-btn"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-sky-400"
+        >
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          Unduh Resolusi Asli
+        </a>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Optional local config (diabaikan oleh .gitignore, aman jika tidak ada di GitHub Pages) -->
+  <script src="config.local.js"></script>
+
+  <!-- @vladmandic/face-api via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js"></script>
+
+  <!-- Main Application Script -->
+  <script src="app.js"></script>
+</body>
+</html>

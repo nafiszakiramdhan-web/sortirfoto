@@ -1,0 +1,16 @@
+# Konfigurasi lokal & rahasia (jangan pernah di-commit)
+.env
+.env.*
+config.local.js
+*.local.js
+
+# File sistem & editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log
+
+# Dependensi (jika suatu saat digunakan secara lokal)
+node_modules/
