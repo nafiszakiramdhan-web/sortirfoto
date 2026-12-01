@@ -597,7 +597,11 @@
     canvas.height = el.cameraVideo.videoHeight;
 
     const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
     ctx.drawImage(el.cameraVideo, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     closeCameraModal();
@@ -806,12 +810,26 @@
     el.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     try {
-      const separator = state.apiUrl.includes('?') ? '&' : '?';
-      const endpoint = `${state.apiUrl}${separator}folderId=${encodeURIComponent(state.folderId)}`;
+      const cleanApiUrl = state.apiUrl.trim();
+      const separator = cleanApiUrl.includes('?') ? '&' : '?';
+      const targetUrl = `${cleanApiUrl}${separator}folderId=${encodeURIComponent(state.folderId)}`;
 
-      const response = await fetch(endpoint, { method: 'GET' });
+      let response;
+      try {
+        response = await fetch(targetUrl, {
+          method: 'GET',
+          redirect: 'follow',
+        });
+      } catch (networkErr) {
+        throw new Error(
+          "Gagal terhubung ke server Apps Script. Pastikan deployment disetel ke 'Anyone' (Siapa saja)."
+        );
+      }
+
       if (!response.ok) {
-        throw new Error(`Server merespons dengan status HTTP ${response.status}.`);
+        throw new Error(
+          `Gagal terhubung ke server Apps Script (HTTP ${response.status}). Pastikan deployment disetel ke 'Anyone' (Siapa saja).`
+        );
       }
 
       const payload = await response.json();
