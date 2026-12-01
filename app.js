@@ -8,6 +8,10 @@
   const STORAGE_KEY_API_URL = 'sortirfoto_api_url';
   const DEFAULT_THRESHOLD = 0.52;
   const DEFAULT_WATERMARK_TEXT = "Fixlens Festival • Bingkai Bisu '26";
+  const SCAN_CONCURRENCY = 6;
+  const IDB_NAME = 'SortirFotoCacheDB';
+  const IDB_VERSION = 1;
+  const IDB_STORE = 'descriptors';
   // Potongan Base64 endpoint bawaan agar otomatis terhubung tanpa mengekspos URL mentah di repositori
   const DEFAULT_ENDPOINT_B64 = [
     'aHR0cHM6Ly9zY3JpcHQuZ29vZ2xlLmNvbS9tYWNyb3Mvcy9BS2Z5',
@@ -346,7 +350,7 @@
       }
 
       await Promise.all([
-        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
       ]);
@@ -491,8 +495,13 @@
     try {
       setSelfieStatus('Menganalisis wajah...', 'Mendeteksi titik fitur wajah pada foto selfie.', 'neutral');
 
+      const detectorOptions = new faceapi.TinyFaceDetectorOptions({
+        inputSize: 224,
+        scoreThreshold: 0.45,
+      });
+
       const detections = await faceapi
-        .detectAllFaces(el.selfiePreviewImg)
+        .detectAllFaces(el.selfiePreviewImg, detectorOptions)
         .withFaceLandmarks()
         .withFaceDescriptors();
 
@@ -609,6 +618,112 @@
     if (blob) {
       await loadReferenceImageFromBlob(blob);
     }
+  }
+
+  // =========================================================================
+  // IndexedDB Face Descriptor Cache (SortirFotoCacheDB)
+  // =========================================================================
+  let cacheDbPromise = null;
+
+  function openCacheDB() {
+    if (typeof indexedDB === 'undefined') {
+      return Promise.resolve(null);
+    }
+    if (cacheDbPromise) {
+      return cacheDbPromise;
+    }
+
+    cacheDbPromise = new Promise((resolve) => {
+      try {
+        const request = indexedDB.open(IDB_NAME, IDB_VERSION);
+        request.onupgradeneeded = (event) => {
+          const db = event.target.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+          }
+        };
+        request.onsuccess = (event) => resolve(event.target.result);
+        request.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+
+    return cacheDbPromise;
+  }
+
+  function getCachedDescriptors(db, fileId) {
+    if (!db || !fileId) return Promise.resolve(null);
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const store = tx.objectStore(IDB_STORE);
+        const req = store.get(String(fileId));
+
+        req.onsuccess = () => {
+          const record = req.result;
+          if (!record || !Array.isArray(record.descriptors)) {
+            resolve(null);
+            return;
+          }
+          // Konversi kembali ke Float32Array agar kompatibel dengan FaceMatcher
+          const descriptors = record.descriptors.map((arr) =>
+            arr instanceof Float32Array ? arr : new Float32Array(arr)
+          );
+          resolve(descriptors);
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  function setCachedDescriptors(db, fileId, descriptors) {
+    if (!db || !fileId) return Promise.resolve();
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        const serialized = (descriptors || []).map((desc) => Array.from(desc));
+        store.put({
+          id: String(fileId),
+          descriptors: serialized,
+          updatedAt: Date.now(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  function toScanThumbUrl(url) {
+    if (!url) return '';
+    try {
+      // Ubah ukuran thumbnail Google Drive / googleusercontent menjadi =s250 agar ringan
+      if (/=s\d+/i.test(url)) {
+        return url.replace(/=s\d+[^&?]*/i, '=s250');
+      }
+      if (/=w\d+/i.test(url)) {
+        return url.replace(/=w\d+(-h\d+)?[^&?]*/i, '=s250');
+      }
+      if (/drive\.google\.com\/thumbnail/i.test(url)) {
+        if (/[?&]sz=/i.test(url)) {
+          return url.replace(/([?&]sz=)[^&]+/i, '$1w250');
+        }
+        return `${url}${url.includes('?') ? '&' : '?'}sz=w250`;
+      }
+      if (/googleusercontent\.com/i.test(url) && !url.includes('=')) {
+        return `${url}=s250`;
+      }
+    } catch {
+      // Gunakan URL asli jika gagal memodifikasi
+    }
+    return url;
   }
 
   // =========================================================================
@@ -845,59 +960,85 @@
 
       const labeledDescriptor = new faceapi.LabeledFaceDescriptors('target', [state.referenceDescriptor]);
       const faceMatcher = new faceapi.FaceMatcher([labeledDescriptor], state.threshold);
+      const tinyOptions = new faceapi.TinyFaceDetectorOptions({
+        inputSize: 224,
+        scoreThreshold: 0.45,
+      });
+
+      const cacheDb = await openCacheDB();
 
       let scanned = 0;
       let matched = 0;
+      let cacheHits = 0;
+      let nextIndex = 0;
       const total = photos.length;
 
       el.galleryEmptyText.textContent = 'Menunggu foto yang cocok dengan wajah patokan...';
       updateProgressUI(0, total, 0);
 
-      for (const photo of photos) {
-        if (state.abortRequested) {
-          break;
-        }
+      async function scanWorker() {
+        while (!state.abortRequested) {
+          const currentIndex = nextIndex;
+          nextIndex += 1;
+          if (currentIndex >= total) {
+            break;
+          }
 
-        setCurrentThumbnailPreview(photo);
+          const photo = photos[currentIndex];
+          let descriptors = null;
 
-        try {
-          const img = await loadCorsImage(photo.thumbUrl);
-          const detections = await faceapi
-            .detectAllFaces(img)
-            .withFaceLandmarks()
-            .withFaceDescriptors();
+          try {
+            const cached = await getCachedDescriptors(cacheDb, photo.id);
+            if (cached !== null) {
+              descriptors = cached;
+              cacheHits += 1;
+              el.currentPhotoName.textContent = `Dari cache (${cacheHits}): ${photo.name}`;
+            } else {
+              setCurrentThumbnailPreview(photo);
+              const scanUrl = toScanThumbUrl(photo.thumbUrl);
+              const img = await loadCorsImage(scanUrl);
+              const detections = await faceapi
+                .detectAllFaces(img, tinyOptions)
+                .withFaceLandmarks()
+                .withFaceDescriptors();
 
-          if (detections && detections.length > 0) {
-            let bestDistance = Infinity;
-            for (const det of detections) {
-              const bestMatch = faceMatcher.findBestMatch(det.descriptor);
-              if (bestMatch.label !== 'unknown' && bestMatch.distance < bestDistance) {
-                bestDistance = bestMatch.distance;
+              descriptors = (detections || []).map((det) => det.descriptor);
+              await setCachedDescriptors(cacheDb, photo.id, descriptors);
+            }
+
+            if (!state.abortRequested && descriptors && descriptors.length > 0) {
+              let bestDistance = Infinity;
+              for (const desc of descriptors) {
+                const bestMatch = faceMatcher.findBestMatch(desc);
+                if (bestMatch.label !== 'unknown' && bestMatch.distance < bestDistance) {
+                  bestDistance = bestMatch.distance;
+                }
+              }
+
+              if (bestDistance <= state.threshold) {
+                matched += 1;
+                appendMatchedCard(photo, bestDistance);
               }
             }
-
-            if (bestDistance <= state.threshold) {
-              matched += 1;
-              appendMatchedCard(photo, bestDistance);
-            }
+          } catch (imgErr) {
+            console.warn(`Lewati foto "${photo.name}":`, imgErr.message);
           }
-        } catch (imgErr) {
-          console.warn(`Lewati foto "${photo.name}":`, imgErr.message);
+
+          scanned += 1;
+          updateProgressUI(scanned, total, matched);
         }
-
-        scanned += 1;
-        updateProgressUI(scanned, total, matched);
-
-        await new Promise((resolve) => setTimeout(resolve, 0));
       }
+
+      const workerCount = Math.min(SCAN_CONCURRENCY, total);
+      await Promise.all(Array.from({ length: workerCount }, () => scanWorker()));
 
       if (state.abortRequested) {
         updateProgressUI(scanned, total, matched, `Dihentikan (${scanned} / ${total} foto)`);
-        el.currentPhotoName.textContent = `Ditemukan ${matched} foto cocok sebelum dihentikan.`;
+        el.currentPhotoName.textContent = `Ditemukan ${matched} foto cocok sebelum dihentikan (${cacheHits} dari cache).`;
         showAlert(`Pemindaian dihentikan. Ditemukan ${matched} foto yang cocok sejauh ini.`, 'info');
       } else {
         updateProgressUI(scanned, total, matched, `Selesai (${scanned} / ${total} foto)`);
-        el.currentPhotoName.textContent = `Selesai memindai seluruh folder • ${matched} foto cocok.`;
+        el.currentPhotoName.textContent = `Selesai memindai seluruh folder • ${matched} foto cocok (${cacheHits} dari cache).`;
         if (matched === 0) {
           el.galleryEmptyText.textContent = 'Belum ada foto yang cocok. Coba atur toleransi kemiripan menjadi lebih longgar.';
           showAlert('Pemindaian selesai, belum ada foto yang cocok ditemukan.', 'info');
